@@ -194,9 +194,9 @@ class HavShSync(models.AbstractModel):
     - after a commit that wrote module rows (``ir.module.module`` create/write),
     - after a registry was loaded: server start, ``odoo -i/-u``, the end of an
       install from the Apps screen. This is the one sync of a module operation,
-      with the final states, and it covers what the write hook cannot see: states
-      written with SQL, modules loaded before this one, a new version on disk
-      after an image update,
+      with the final states and the versions the modules were upgraded to, and
+      it covers what the write hook cannot see: states written with SQL, modules
+      loaded before this one,
     - by the scheduled action and the daily autovacuum, which also retry what
       could not be delivered and send every module once a day.
 
@@ -302,7 +302,11 @@ class HavShSync(models.AbstractModel):
             'author': text(rec.author),
             'license': text(rec.license),
             'category': text(rec.category_id.name),
-            'version': text(getattr(rec, 'installed_version', '') or getattr(rec, 'latest_version', '')),
+            # The version installed in the database, nothing for a module that
+            # is not installed. Odoo names its two fields the wrong way round:
+            # ``latest_version`` is what the database has, ``installed_version``
+            # what the manifest on disk says.
+            'version': text(rec.latest_version),
             # not stored by hav.sh and no reason to send a module again; kept so
             # the payload stays what it was
             'updated_at': rec.write_date.isoformat() if rec.write_date else '',
