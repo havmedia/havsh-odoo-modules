@@ -179,11 +179,53 @@ class TestModuleSync(TransactionCase):
         base = next(m for envelope in self.posted for m in envelope['data']['modules'] if m['technical_name'] == 'base')
         self.assertEqual(base['state'], 'installed')
         self.assertTrue(base['module_name'])
-        self.assertTrue(base['version'])
+        self.assertEqual(base['version'], self.env.ref('base.module_base').latest_version)
         self.assertLessEqual(
             {'technical_name', 'module_name', 'state', 'version', 'author', 'license', 'category', 'application'},
             set(base),
         )
+
+    def test_version_is_the_one_installed_in_the_database(self):
+        """Not the one of the manifest on disk, which Odoo calls ``installed_version``:
+        hav.sh shows the version as the installed one, and an image update that
+        only brings newer code has not upgraded anything yet."""
+        base = self.env.ref('base.module_base')
+        base.write({'latest_version': '1.2.3'})
+        self.assertNotEqual(base.installed_version, '1.2.3')
+
+        self.assertEqual(self.sync._havsh__record_payload(base)['version'], '1.2.3')
+
+    def test_module_that_is_not_installed_has_no_version(self):
+        module = self._uninstalled_module()
+        self.assertTrue(module.installed_version, 'Odoo knows a version on disk for every module')
+        self.assertFalse(module.latest_version)
+
+        self.assertEqual(self.sync._havsh__record_payload(module)['version'], '')
+
+    def test_upgraded_module_is_sent_with_its_new_version(self):
+        self._synced()
+
+        self.env.ref('base.module_base').write({'latest_version': '1.2.3'})
+        self._sync()
+
+        self.assertEqual(self._sent(), ['base'])
+        self.assertEqual(self.posted[0]['data']['modules'][0]['version'], '1.2.3')
+
+    def test_new_version_on_disk_alone_sends_nothing(self):
+        self._synced()
+        modules = self.env['ir.module.module']
+        on_disk = type(modules).get_module_info
+
+        def newer_on_disk(name):
+            return dict(on_disk(name), version='99.0.9.9.9')
+
+        with patch.object(type(modules), 'get_module_info', side_effect=newer_on_disk):
+            modules.invalidate_model(['installed_version'])
+            self.assertEqual(self.env.ref('base.module_base').installed_version, '99.0.9.9.9')
+            self._sync()
+        modules.invalidate_model(['installed_version'])
+
+        self.assertEqual(self.posted, [])
 
     def test_text_hav_sh_cannot_store_is_cut(self):
         """hav.sh refuses the whole request over one text above 255 characters."""
